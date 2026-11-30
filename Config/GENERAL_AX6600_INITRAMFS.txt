@@ -1,0 +1,11 @@
+# initramfs（内存启动）增量配置：仅在 WRT_INITRAMFS=true 时追加。
+# 必须放在 GENERAL_AX6600.txt / GENERAL_AX6600_PLUS.txt 之后，
+# 按本仓 kconfig“后者覆盖前者”的规则（PLUS 版就是这么覆盖通用配置的），
+# 覆盖 GENERAL_AX6600.txt 里的 CONFIG_TARGET_ROOTFS_INITRAMFS=n。
+#
+# 产物：openwrt-qualcommax-ipq60xx-jdcloud_re-cs-02-initramfs-uImage.itb
+#   （FIT 镜像：内核里已嵌好整个 rootfs，U-Boot 下 TFTP 加载后 bootm 启动）
+# 用途：只跑在内存里，不写 eMMC，断电/重启即恢复；适合先在内存里试跑、救砖验证。
+# 注意：重启后所有改动丢失；PLUS 版 rootfs 约 160MB，打包后 .itb 也很大，
+#   TFTP 传得慢、占内存，initramfs 优先用 PURE。
+CONFIG_TARGET_ROOTFS_INITRAMFS=y
