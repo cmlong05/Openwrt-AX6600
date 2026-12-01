@@ -41,6 +41,10 @@ on:
         required: false
         type: string
         default: PURE
+      WRT_INITRAMFS:
+        required: false
+        type: string
+        default: 'false'
       WRT_TEST:
         required: false
         type: string
@@ -63,6 +67,7 @@ env:
   WRT_SOURCE: ${{inputs.WRT_SOURCE}}
   WRT_PACKAGE: ${{inputs.WRT_PACKAGE}}
   WRT_PROFILE: ${{inputs.WRT_PROFILE}}
+  WRT_INITRAMFS: ${{inputs.WRT_INITRAMFS}}
   WRT_PKG_INFO: 无（纯净版不集成外部插件）
   WRT_TEST: ${{inputs.WRT_TEST}}
 
@@ -109,6 +114,13 @@ jobs:
             *) echo "Unsupported WRT_PROFILE: $WRT_PROFILE" >&2; exit 1 ;;
           esac
           echo "WRT_PROFILE=$WRT_PROFILE_UPPER" >> $GITHUB_ENV
+          WRT_INITRAMFS_UPPER=$(echo "${WRT_INITRAMFS:-false}" | tr '[:lower:]' '[:upper:]')
+          case "$WRT_INITRAMFS_UPPER" in
+            TRUE|FALSE) ;;
+            *) echo "Unsupported WRT_INITRAMFS: $WRT_INITRAMFS" >&2; exit 1 ;;
+          esac
+          echo "WRT_INITRAMFS=$WRT_INITRAMFS_UPPER" >> $GITHUB_ENV
+          echo "WRT_INITRAMFS_UPPER=$WRT_INITRAMFS_UPPER" >> $GITHUB_ENV
           if [[ "$WRT_PROFILE_UPPER" == "PLUS" ]]; then
             echo "WRT_PROFILE_DESC=Plus 版，预装 OpenClash、PassWall2、Docker/Dockerman、AdGuard Home、DDNS、ttyd、UPnP 及分区扩容、网络唤醒等实用插件，刷完即用；启用 AdGuard Home 与代理插件前请先阅读 README 的「PLUS 版使用提示」" >> $GITHUB_ENV
           else
@@ -119,6 +131,7 @@ jobs:
           echo "WRT_TARGET=$(grep -m 1 -oP '^CONFIG_TARGET_\K[\w]+(?=\=y)' ./Config/$WRT_CONFIG.txt)" >> $GITHUB_ENV
           echo "WRT_WIFI=wifi-yes" >> $GITHUB_ENV
           echo "WRT_EXTRA_CONFIG=$([[ -f ./Config/GENERAL_AX6600_${WRT_PROFILE_UPPER}.txt ]] && echo ./Config/GENERAL_AX6600_${WRT_PROFILE_UPPER}.txt || true)" >> $GITHUB_ENV
+          echo "WRT_INITRAMFS_CONFIG=$([[ "$WRT_INITRAMFS_UPPER" == "TRUE" ]] && echo ./Config/GENERAL_AX6600_INITRAMFS.txt || true)" >> $GITHUB_ENV
           echo "WRT_KVER=none" >> $GITHUB_ENV
           echo "WRT_LIST=none" >> $GITHUB_ENV
 
@@ -236,7 +249,7 @@ jobs:
             cat $GITHUB_WORKSPACE/Config/$WRT_CONFIG.txt >> .config
           else
             #cat $GITHUB_WORKSPACE/Config/$WRT_CONFIG.txt $GITHUB_WORKSPACE/Config/GENERAL.txt >> .config
-            cat $GITHUB_WORKSPACE/Config/$WRT_CONFIG.txt $GITHUB_WORKSPACE/Config/GENERAL_AX6600.txt ${WRT_EXTRA_CONFIG:+$GITHUB_WORKSPACE/${WRT_EXTRA_CONFIG#./}} >> .config
+            cat $GITHUB_WORKSPACE/Config/$WRT_CONFIG.txt $GITHUB_WORKSPACE/Config/GENERAL_AX6600.txt ${WRT_EXTRA_CONFIG:+$GITHUB_WORKSPACE/${WRT_EXTRA_CONFIG#./}} ${WRT_INITRAMFS_CONFIG:+$GITHUB_WORKSPACE/${WRT_INITRAMFS_CONFIG#./}} >> .config
           fi
 
           $GITHUB_WORKSPACE/Scripts/Settings.sh
@@ -285,6 +298,14 @@ jobs:
           if ! grep -q "^CONFIG_TARGET_DEVICE_qualcommax_ipq60xx_DEVICE_jdcloud_re-cs-02=y" .config; then
             echo "::error::断言失败: 目标设备 CONFIG_TARGET_DEVICE_qualcommax_ipq60xx_DEVICE_jdcloud_re-cs-02 未入选！"
             FAIL=1
+          fi
+
+          # 4b. initramfs 断言 (当 WRT_INITRAMFS 为 TRUE 时)
+          if [[ "${WRT_INITRAMFS_UPPER:-${WRT_INITRAMFS}}" == "TRUE" ]]; then
+            if ! grep -q "^CONFIG_TARGET_ROOTFS_INITRAMFS=y" .config; then
+              echo "::error::断言失败: CONFIG_TARGET_ROOTFS_INITRAMFS 未入选！"
+              FAIL=1
+            fi
           fi
 
           # 5. PLUS 核心插件入选断言 (当 WRT_PROFILE 为 PLUS 时)
@@ -430,6 +451,13 @@ jobs:
             echo "WRT_KVER=$(find ./bin/targets/ -type f -name "*.manifest" -exec grep -oP '^kernel - \K[\d\.]+' {} \;)" >> $GITHUB_ENV
             echo "WRT_LIST=$(find ./bin/targets/ -type f -name "*.manifest" -exec grep -oP '^luci-(app|theme)[^ ]*' {} \; | tr '\n' ' ')" >> $GITHUB_ENV
 
+            if [[ "${WRT_INITRAMFS_UPPER:-${WRT_INITRAMFS}}" == "TRUE" ]]; then
+              if ! ls ./bin/targets/qualcommax/ipq60xx/*-initramfs-uImage.itb >/dev/null 2>&1; then
+                echo "::error::initramfs 产物缺失：未找到 *-initramfs-uImage.itb，构建未产出内存启动镜像！"
+                exit 1
+              fi
+            fi
+
             find ./bin/targets/ -iregex ".*\(buildinfo\|json\|sha256sums\|packages\)$" -exec rm -rf {} +
 
             for FILE in $(find ./bin/targets/ -type f -iname "*$WRT_TARGET*") ; do
@@ -444,7 +472,7 @@ jobs:
             find ./bin/targets/ -type f -exec mv -f {} ./upload/ \;
 
             # 对最终命名后的固件生成校验文件，供用户刷机前验证下载完整性；失败不阻塞发布
-            (cd ./upload/ && sha256sum *.bin > sha256sums.txt) || true
+            (cd ./upload/ && (sha256sum *.bin *.itb > sha256sums.txt 2>/dev/null || sha256sum *.bin > sha256sums.txt)) || true
 
             make clean -j$(nproc)
           fi
@@ -460,6 +488,7 @@ jobs:
             echo "- Profile: \`$WRT_PROFILE\`"
             echo "- Target: \`$WRT_TARGET\`"
             echo "- Firmware mode: \`$WRT_WIFI\`"
+            echo "- Initramfs: \`$WRT_INITRAMFS\`"
             echo "- Build time: \`$WRT_DATE\`"
             echo "- Kernel: \`$WRT_KVER\`"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -520,6 +549,7 @@ jobs:
             - 首次从原厂固件刷入：选文件名带 factory 的文件
             - 已是 OpenWrt/ImmortalWrt 升级：选文件名带 sysupgrade 的文件
             - 刷机 / 救砖完整教程：[刷机救砖教程](${{ github.server_url }}/${{ github.repository }}/blob/main/Docs/刷机救砖教程.md)
+            - initramfs 内存启动版：本次 ${{ inputs.WRT_INITRAMFS }}；开启时产物为文件名带 initramfs-uImage.itb 的 FIT 镜像，U-Boot 下 TFTP 加载后 bootm 启动，只跑在内存里、不写 eMMC，重启后改动丢失；未开启时无此文件
             - Config-*.txt：本次编译的完整 .config 配置，便于复现或二次定制
             - Packages-*.txt：外部插件（OpenClash / PassWall2 等）的仓库、分支与 commit 记录（纯净版无外部插件，无此文件）
             - sha256sums.txt：固件校验文件，刷机前请先校验下载完整性（方法见 README 刷机前必读）

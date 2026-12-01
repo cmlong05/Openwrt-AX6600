@@ -41,6 +41,11 @@ on:
         default: 'true'
         required: true
         type: boolean
+      INITRAMFS:
+        description: '同时验证 initramfs 配置是否入选（仅输出 .config，不编译固件）。'
+        default: 'false'
+        required: true
+        type: boolean
 
 #CI权限
 permissions:
@@ -78,5 +83,7 @@ jobs:
       WRT_PACKAGE: ${{inputs.PACKAGE}}
       #固件版本
       WRT_PROFILE: ${{inputs.PROFILE}}
+      #initramfs 内存启动版
+      WRT_INITRAMFS: ${{inputs.INITRAMFS}}
       #仅输出配置文件
       WRT_TEST: ${{inputs.TEST}}
